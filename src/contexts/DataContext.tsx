@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useAuth } from './AuthContext';
 import { db } from '../config/firebase';
-import { doc, collection, setDoc, writeBatch, onSnapshot, query, where, type Unsubscribe } from 'firebase/firestore';
+import { doc, collection, setDoc, writeBatch, onSnapshot, query, where, deleteDoc, type Unsubscribe } from 'firebase/firestore';
 import { PillLogEntry, PillSettings, INRResult, TargetRange, BottleState } from '../types';
 import {
   DEFAULT_SETTINGS,
@@ -13,6 +13,13 @@ import {
   loadBottleState,
   loadTargetRange,
 } from '../utils/localStorage';
+import {
+  mergeINRResults,
+  persistGuestINRResults,
+  removeINRResult,
+  sanitizeINRResult,
+  toFirestoreINRPayload,
+} from '../utils/inrPersistence';
 
 interface DataContextType {
   pillLog: PillLogEntry[];
@@ -23,6 +30,7 @@ interface DataContextType {
   isLoading: boolean;
   savePillLog: (entries: PillLogEntry[]) => Promise<void>;
   saveINRResults: (results: INRResult[]) => Promise<void>;
+  deleteINRResult: (id: string) => Promise<void>;
   saveSettings: (pillSettings: PillSettings) => Promise<void>;
   saveBottleState: (bottleState: BottleState) => Promise<void>;
   saveTargetRange: (range: TargetRange) => Promise<void>;
@@ -109,30 +117,32 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [inrResults, setInrResults] = useState<INRResult[]>([]);
   const [inrResultsLoading, setInrResultsLoading] = useState(true);
   const inrResultsUnsub = useRef<Unsubscribe | null>(null);
+  const inrResultsRef = useRef<INRResult[]>([]);
+
+  const applyINRResults = useCallback((results: INRResult[]) => {
+    inrResultsRef.current = results;
+    setInrResults(results);
+  }, []);
 
   useEffect(() => {
     if (!user) {
-      setInrResults([]);
+      applyINRResults([]);
       setInrResultsLoading(false);
       return;
     }
     if (user.uid === 'guest_user') {
-      setInrResults(loadINRResults());
+      applyINRResults(loadINRResults());
       setInrResultsLoading(false);
       return;
     }
     setInrResultsLoading(true);
-    const sixMonthsAgo = Date.now() - (180 * 24 * 60 * 60 * 1000);
     inrResultsUnsub.current = onSnapshot(
-      query(
-        collection(db, `users/${user.uid}/inrResults`),
-        where('createdAt', '>=', sixMonthsAgo)
-      ),
+      collection(db, `users/${user.uid}/inrResults`),
       (snapshot) => {
         const results = snapshot.docs
           .map((d) => d.data() as INRResult)
           .sort((a, b) => a.createdAt - b.createdAt);
-        setInrResults(results);
+        applyINRResults(results);
         setInrResultsLoading(false);
       },
       (error) => {
@@ -143,33 +153,58 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       inrResultsUnsub.current?.();
     };
-  }, [user]);
+  }, [user, applyINRResults]);
 
   const saveINRResults = useCallback(async (results: INRResult[]): Promise<void> => {
-    let updated: INRResult[] = [];
-    setInrResults(prev => {
-      const idSet = new Set(results.map(r => r.id));
-      updated = [...prev.filter(r => !idSet.has(r.id)), ...results]
-        .sort((a, b) => a.createdAt - b.createdAt);
-      return updated;
-    });
-
-    if (!user) return;
-    if (user.uid === 'guest_user') {
-      localStorage.setItem('inr_results', JSON.stringify(updated));
-      return;
+    if (!user) {
+      throw new Error('You must be signed in to save INR results.');
     }
+
+    const sanitized = results.map(sanitizeINRResult);
+    const previous = inrResultsRef.current;
+    const updated = mergeINRResults(previous, sanitized);
+    applyINRResults(updated);
+
     try {
+      if (user.uid === 'guest_user') {
+        persistGuestINRResults(updated);
+        return;
+      }
+
       const batch = writeBatch(db);
-      results.forEach((result) => {
+      sanitized.forEach((result) => {
         const docRef = doc(db, `users/${user.uid}/inrResults`, result.id);
-        batch.set(docRef, result);
+        batch.set(docRef, toFirestoreINRPayload(result));
       });
       await batch.commit();
     } catch (e) {
+      applyINRResults(previous);
       console.error('Firebase write error', e);
+      throw e instanceof Error ? e : new Error('Could not save INR results.');
     }
-  }, [user]);
+  }, [user, applyINRResults]);
+
+  const deleteINRResult = useCallback(async (id: string): Promise<void> => {
+    if (!user) {
+      throw new Error('You must be signed in to delete INR results.');
+    }
+
+    const previous = inrResultsRef.current;
+    const updated = removeINRResult(previous, id);
+    applyINRResults(updated);
+
+    try {
+      if (user.uid === 'guest_user') {
+        persistGuestINRResults(updated);
+        return;
+      }
+      await deleteDoc(doc(db, `users/${user.uid}/inrResults`, id));
+    } catch (e) {
+      applyINRResults(previous);
+      console.error('Firebase delete error', e);
+      throw e instanceof Error ? e : new Error('Could not delete INR result.');
+    }
+  }, [user, applyINRResults]);
 
   // ----- Settings & Bottle State -----
   const [settings, setSettingsState] = useState<PillSettings>(DEFAULT_SETTINGS);
@@ -255,9 +290,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const contextValue = useMemo(() => ({
     pillLog, inrResults, settings, bottleState, targetRange, isLoading,
-    savePillLog, saveINRResults, saveSettings, saveBottleState, saveTargetRange
+    savePillLog, saveINRResults, deleteINRResult, saveSettings, saveBottleState, saveTargetRange
   }), [pillLog, inrResults, settings, bottleState, targetRange, isLoading,
-       savePillLog, saveINRResults, saveSettings, saveBottleState, saveTargetRange]);
+       savePillLog, saveINRResults, deleteINRResult, saveSettings, saveBottleState, saveTargetRange]);
 
   return (
     <DataContext.Provider value={contextValue}>

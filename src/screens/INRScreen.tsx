@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { INRResult, TargetRange } from '../types';
 import { useDataContext } from '../contexts/DataContext';
 import { getTodayDateString, getWeeklyDose, parseDateLocal } from '../utils/pillLog';
-import { validateINRForm, getINRStatus, sortINRResultsByDate, INRStatus } from '../utils/inrResults';
+import { validateINRForm, getINRStatus, INRStatus } from '../utils/inrResults';
 import { Card, CardTitle, ButtonPrimary, Input, Label, Badge } from '../components/Shared';
 import { LineChart, Line, XAxis, YAxis, ReferenceArea, ResponsiveContainer, CartesianGrid, Tooltip } from 'recharts';
 
@@ -23,7 +23,7 @@ const CustomDot = (props: { cx?: number; cy?: number; payload?: { value: number 
 };
 
 export const INRScreen: React.FC = () => {
-  const { pillLog: log, inrResults: results, saveINRResults, targetRange: range, saveTargetRange, isLoading } = useDataContext();
+  const { pillLog: log, inrResults: results, saveINRResults, deleteINRResult, targetRange: range, saveTargetRange, isLoading } = useDataContext();
   
   const [inrValue, setInrValue] = useState<string>('');
   const [date, setDate] = useState<string>(getTodayDateString());
@@ -67,13 +67,14 @@ export const INRScreen: React.FC = () => {
       createdAt: Date.now()
     };
     
-    let newResults = [...results, newEntry];
-    newResults = sortINRResultsByDate(newResults);
-    await saveINRResults(newResults); // Real-time listener handles state update
-    
-    setInrValue('');
-    setDate(getTodayDateString());
-    setNotes('');
+    try {
+      await saveINRResults([newEntry]);
+      setInrValue('');
+      setDate(getTodayDateString());
+      setNotes('');
+    } catch {
+      setErrors(['Could not save this INR result. Please try again.']);
+    }
   };
 
   const handleUpdateRange = async (min: string, max: string) => {
@@ -83,8 +84,11 @@ export const INRScreen: React.FC = () => {
 
   const handleDelete = async (id: string) => {
     if (window.confirm("Are you sure you want to delete this result?")) {
-      const newResults = results.filter(r => r.id !== id);
-      await saveINRResults(newResults);
+      try {
+        await deleteINRResult(id);
+      } catch {
+        setErrors(['Could not delete this INR result. Please try again.']);
+      }
     }
   };
 
