@@ -2,6 +2,8 @@ import React from 'react';
 import { INRResult, TargetRange } from '../types';
 import { Droplet, PlusCircle, Calendar, ChevronRight } from 'lucide-react';
 import { parseDateLocal } from '../utils/pillLog';
+import { sortINRResultsNewestFirst } from '../utils/inrPersistence';
+import { getINRStatus } from '../utils/inrResults';
 
 interface INRQuickCardProps {
   inrResults: INRResult[];
@@ -10,17 +12,23 @@ interface INRQuickCardProps {
   onEditINR: (result: INRResult) => void;
 }
 
+const formatLoggedAt = (timestamp: number): string => {
+  return new Date(timestamp).toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+};
+
 export const INRQuickCard: React.FC<INRQuickCardProps> = ({
   inrResults,
   targetRange,
   onLogINR,
   onEditINR,
 }) => {
-  // Sort descending by date
-  const sorted = [...inrResults].sort((a, b) => {
-    return parseDateLocal(b.date).getTime() - parseDateLocal(a.date).getTime();
-  });
-
+  const sorted = sortINRResultsNewestFirst(inrResults);
   const latest = sorted[0];
 
   const getDaysAgo = (dateStr: string) => {
@@ -34,6 +42,13 @@ export const INRQuickCard: React.FC<INRQuickCardProps> = ({
 
   const isInRange = (val: number) => val >= targetRange.min && val <= targetRange.max;
   const isHigh = (val: number) => val > targetRange.max;
+
+  const statusLabel = (val: number) => {
+    const status = getINRStatus(val, targetRange);
+    if (status === 'in-range') return 'In Target';
+    if (status === 'above' || status === 'above-danger') return 'High';
+    return 'Low';
+  };
 
   return (
     <div className="bg-white border border-borderLight rounded-2xl p-4 shadow-sm relative overflow-hidden">
@@ -85,7 +100,7 @@ export const INRQuickCard: React.FC<INRQuickCardProps> = ({
                     ? 'bg-dangerBg text-danger border-dangerBorder'
                     : 'bg-warningBg text-warning border-warningBg'
                 }`}>
-                  {isInRange(latest.value) ? 'In Target' : isHigh(latest.value) ? 'High' : 'Low'}
+                  {statusLabel(latest.value)}
                 </span>
               </div>
               <div className="text-xs text-textMuted mt-0.5 flex items-center gap-1.5">
@@ -98,22 +113,58 @@ export const INRQuickCard: React.FC<INRQuickCardProps> = ({
             <ChevronRight size={16} className="text-textMuted group-hover:text-textMain transition-colors" />
           </div>
 
-          {/* Recent INR list if multiple */}
-          {sorted.length > 1 && (
-            <div className="pt-1 flex items-center gap-2 overflow-x-auto pb-1 text-xs text-textSub">
-              <span className="text-[11px] text-textMuted shrink-0 font-medium">History:</span>
-              {sorted.slice(1, 4).map((res) => (
+          <div>
+            <div className="text-[11px] font-semibold text-textMuted uppercase tracking-wider mb-1.5">
+              History
+            </div>
+            <div data-testid="inr-history" className="divide-y divide-borderLight max-h-64 overflow-y-auto">
+              {sorted.map((result) => (
                 <button
-                  key={res.id}
-                  onClick={() => onEditINR(res)}
-                  className="px-2 py-1 bg-screenBg rounded-lg border border-borderLight text-[11px] hover:border-borderDark shrink-0 flex items-center gap-1.5"
+                  key={result.id}
+                  type="button"
+                  onClick={() => onEditINR(result)}
+                  className="w-full py-2.5 flex items-start justify-between gap-3 text-left hover:bg-screenBg/70 transition-colors"
                 >
-                  <span className="font-semibold text-textMain">{res.value.toFixed(1)}</span>
-                  <span className="text-textMuted">{res.date.slice(5)}</span>
+                  <div className="min-w-0">
+                    <div className="text-xs text-textMain font-medium">
+                      {parseDateLocal(result.date).toLocaleDateString('en-US', {
+                        month: 'short',
+                        day: 'numeric',
+                        year: 'numeric',
+                      })}
+                    </div>
+                    <div className="text-[11px] text-textMuted mt-0.5">
+                      Logged {formatLoggedAt(result.createdAt)}
+                    </div>
+                    {result.weeklyDoseMg > 0 ? (
+                      <div className="text-[11px] text-textSub mt-0.5">
+                        Weekly dose {result.weeklyDoseMg.toFixed(1)}mg
+                        {result.weeklyDoseOverridden ? ' (edited)' : ''}
+                      </div>
+                    ) : null}
+                    {result.notes ? (
+                      <div className="text-[11px] text-textSub mt-0.5 truncate">{result.notes}</div>
+                    ) : null}
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div
+                      data-testid="inr-history-value"
+                      className={`text-lg font-semibold leading-none ${
+                        isInRange(result.value)
+                          ? 'text-primary'
+                          : isHigh(result.value)
+                          ? 'text-danger'
+                          : 'text-warning'
+                      }`}
+                    >
+                      {result.value.toFixed(1)}
+                    </div>
+                    <div className="text-[10px] text-textMuted mt-1">{statusLabel(result.value)}</div>
+                  </div>
                 </button>
               ))}
             </div>
-          )}
+          </div>
         </div>
       ) : (
         <div className="bg-screenBg rounded-xl p-4 border border-borderLight text-center">

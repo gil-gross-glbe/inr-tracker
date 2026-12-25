@@ -24,6 +24,7 @@ export const DashboardScreen: React.FC = () => {
     savePillLog,
     inrResults,
     saveINRResults,
+    deleteINRResult,
     settings,
     saveSettings,
     bottleState,
@@ -92,9 +93,7 @@ export const DashboardScreen: React.FC = () => {
   };
 
   const handleDeleteINR = async (id: string) => {
-    const remaining = inrResults.filter((r) => r.id !== id);
-    // Overwrite with remaining
-    await saveINRResults(remaining);
+    await deleteINRResult(id);
     setEditingINRResult(null);
   };
 

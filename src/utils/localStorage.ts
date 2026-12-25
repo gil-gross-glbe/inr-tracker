@@ -66,6 +66,10 @@ export const loadINRResults = (): INRResult[] => {
   }
 };
 
+export const saveINRResultsLocal = (results: INRResult[]): void => {
+  localStorage.setItem(KEYS.INR_RESULTS, JSON.stringify(results));
+};
+
 export const loadTargetRange = (): TargetRange => {
   try {
     const data = localStorage.getItem(KEYS.TARGET_RANGE);

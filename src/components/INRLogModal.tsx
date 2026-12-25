@@ -22,6 +22,7 @@ export const INRLogModal: React.FC<INRLogModalProps> = ({
   const [value, setValue] = useState(initialResult ? String(initialResult.value) : '');
   const [notes, setNotes] = useState(initialResult?.notes || '');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const numVal = parseFloat(value);
   const isInRange = !isNaN(numVal) && numVal >= targetRange.min && numVal <= targetRange.max;
@@ -33,28 +34,43 @@ export const INRLogModal: React.FC<INRLogModalProps> = ({
     if (isNaN(numVal) || numVal <= 0) return;
 
     setIsSubmitting(true);
+    setSaveError(null);
+    const trimmedNotes = notes.trim();
     const result: INRResult = {
       id: initialResult?.id || `inr-${Date.now()}`,
       date,
       value: numVal,
       weeklyDoseMg: initialResult?.weeklyDoseMg || 0,
       weeklyDoseOverridden: initialResult?.weeklyDoseOverridden || false,
-      notes: notes.trim() || undefined,
       createdAt: initialResult?.createdAt || Date.now(),
     };
+    if (trimmedNotes) {
+      result.notes = trimmedNotes;
+    }
 
-    await onSave(result);
-    setIsSubmitting(false);
-    onClose();
+    try {
+      await onSave(result);
+      onClose();
+    } catch {
+      setSaveError('Could not save this INR result. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleDelete = async () => {
     if (!initialResult?.id || !onDelete) return;
     if (window.confirm('Are you sure you want to delete this INR test record?')) {
       setIsSubmitting(true);
-      await onDelete(initialResult.id);
-      setIsSubmitting(false);
-      onClose();
+      setSaveError(null);
+      try {
+        await onDelete(initialResult.id);
+        onClose();
+      } catch {
+        setSaveError('Could not delete this INR result. Please try again.');
+      } finally {
+        setIsSubmitting(false);
+      }
     }
   };
 
@@ -151,6 +167,12 @@ export const INRLogModal: React.FC<INRLogModalProps> = ({
               className="w-full py-2 px-3 border border-borderDark rounded-xl text-xs bg-white text-textMain placeholder:text-textMuted focus:outline-none focus:border-primary"
             />
           </div>
+
+          {saveError ? (
+            <div className="text-xs text-danger bg-dangerBg border border-dangerBorder rounded-xl px-3 py-2">
+              {saveError}
+            </div>
+          ) : null}
 
           <div className="flex gap-2 pt-2">
             {initialResult && onDelete && (
